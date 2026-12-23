@@ -7,7 +7,7 @@ import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
 import io.grpc.protobuf.services.ProtoReflectionServiceV1
 import notification.v1.notification.NotificationServiceFs2Grpc
 
-import com.kinetix.notification.application.{GetDelivery, Notify, RegisterDevice}
+import com.kinetix.notification.application.{GetDelivery, Notify, RegisterDevice, SendCallWakeup}
 import com.kinetix.notification.domain.{Caller, Channel, DeviceLimit}
 import com.kinetix.notification.fakes.*
 
@@ -26,6 +26,7 @@ object Served:
       repository <- Resource.eval(FakeRepository.empty)
       devices <- Resource.eval(FakeDeviceRegistry.empty)
       challenges <- Resource.eval(FakeChallengeSender.working)
+      callWakeups <- Resource.eval(FakeCallWakeupSender.working)
       nonces <- Resource.eval(SequentialNonces.start)
       retry <- Resource.eval(CountingRetry.upTo(1))
       handler = GrpcNotificationServer(
@@ -48,7 +49,8 @@ object Served:
           retry,
           FixedTime(Fixtures.at),
           DeviceLimit.fromInt(10).get
-        )
+        ),
+        SendCallWakeup[IO](devices, callWakeups, FixedTime(Fixtures.at))
       )
       service <- NotificationServiceFs2Grpc.serviceResource[IO, Caller](handler, CallerHeader.read)
       builder = NettyServerBuilder

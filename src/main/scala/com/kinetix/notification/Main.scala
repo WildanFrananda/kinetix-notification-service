@@ -144,9 +144,10 @@ object Main extends IOApp:
       )
       verifyDevice = VerifyDevice[IO](devices, time, settings.deviceLimit)
       forgetOwnDevice = ForgetOwnDevice[IO](devices)
+      sendCallWakeup = SendCallWakeup[IO](devices, push, time)
 
       service <- NotificationServiceFs2Grpc.serviceResource[IO, Caller](
-        GrpcNotificationServer(notify, getDelivery, registerDevice),
+        GrpcNotificationServer(notify, getDelivery, registerDevice, sendCallWakeup),
         CallerHeader.read
       )
       _ <- Resource.eval(grantsNameWhatIsServed(settings, service.getServiceDescriptor))

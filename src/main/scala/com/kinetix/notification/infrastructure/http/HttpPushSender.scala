@@ -14,13 +14,19 @@ import org.typelevel.log4cats.Logger
 
 import com.kinetix.notification.domain.{
   Address,
+  CallWakeup,
   Channel,
   DeviceNonce,
   DeviceToken,
   Message,
   NotificationError
 }
-import com.kinetix.notification.domain.ports.{DeviceChallengeSender, NotificationSender, TimeSource}
+import com.kinetix.notification.domain.ports.{
+  CallWakeupSender,
+  DeviceChallengeSender,
+  NotificationSender,
+  TimeSource
+}
 import com.kinetix.notification.infrastructure.observability.{Metrics, ProviderFailure}
 
 final class HttpPushSender(
@@ -31,7 +37,8 @@ final class HttpPushSender(
   metrics: Metrics,
   logger: Logger[IO]
 ) extends NotificationSender[IO]
-    with DeviceChallengeSender[IO]:
+    with DeviceChallengeSender[IO]
+    with CallWakeupSender[IO]:
   val channel: Channel = Channel.Push
 
   def send(to: Address, message: Message): IO[Either[NotificationError, Unit]] =
@@ -51,6 +58,16 @@ final class HttpPushSender(
 
       if remaining <= 0 then rejected(s"the proof expired at $expiresAt before it was sent")
       else post(challenge(token, nonce, expiresAt, remaining))
+
+  def sendCallWakeup(
+    token: DeviceToken,
+    wakeup: CallWakeup
+  ): IO[Either[NotificationError, Unit]] =
+    time.now.flatMap: at =>
+      val remaining = Duration.between(at, wakeup.expiresAt).getSeconds
+
+      if remaining <= 0 then rejected(s"the call wakeup expired at ${wakeup.expiresAt} before it was sent")
+      else post(callWakeup(token, wakeup, math.min(remaining, HttpPushSender.MaxCallWakeupTtlSeconds)))
 
   private def post(body: Json): IO[Either[NotificationError, Unit]] =
     tokens.token
@@ -117,6 +134,37 @@ final class HttpPushSender(
             "apns-push-type" -> "background".asJson,
             "apns-priority" -> "5".asJson,
             "apns-expiration" -> expiresAt.getEpochSecond.toString.asJson
+          ),
+          "payload" -> Json.obj("aps" -> Json.obj("content-available" -> 1.asJson))
+        )
+      )
+    )
+
+  private def callWakeup(
+    token: DeviceToken,
+    wakeup: CallWakeup,
+    ttlSeconds: Long
+  ): Json =
+    Json.obj(
+      "message" -> Json.obj(
+        "token" -> token.value.asJson,
+        "data" -> Json.obj(
+          "kind" -> wakeup.kind.wireName.asJson,
+          "call_id" -> wakeup.callId.asJson,
+          "conversation_id" -> wakeup.conversationId.asJson,
+          "order_number" -> wakeup.orderNumber.asJson,
+          "caller_principal_id" -> wakeup.caller.value.asJson,
+          "expires_at_ms" -> wakeup.expiresAt.toEpochMilli.toString.asJson
+        ),
+        "android" -> Json.obj(
+          "priority" -> "HIGH".asJson,
+          "ttl" -> s"${ttlSeconds}s".asJson
+        ),
+        "apns" -> Json.obj(
+          "headers" -> Json.obj(
+            "apns-push-type" -> "background".asJson,
+            "apns-priority" -> "5".asJson,
+            "apns-expiration" -> wakeup.expiresAt.getEpochSecond.toString.asJson
           ),
           "payload" -> Json.obj("aps" -> Json.obj("content-available" -> 1.asJson))
         )
@@ -200,4 +248,5 @@ final class HttpPushSender(
 
 object HttpPushSender:
   val ChallengeKind: String = "DEVICE_VERIFICATION"
+  val MaxCallWakeupTtlSeconds: Long = 45L
   val UnstatedQuotaPause: Duration = Duration.ofSeconds(60)

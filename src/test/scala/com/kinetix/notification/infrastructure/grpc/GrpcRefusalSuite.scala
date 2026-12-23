@@ -4,7 +4,7 @@ import cats.effect.IO
 import notification.v1.notification as wire
 
 import com.kinetix.notification.BoundedSuite
-import com.kinetix.notification.application.{GetDelivery, Notify, RegisterDevice}
+import com.kinetix.notification.application.{GetDelivery, Notify, RegisterDevice, SendCallWakeup}
 import com.kinetix.notification.domain.*
 import com.kinetix.notification.fakes.*
 
@@ -26,6 +26,7 @@ class GrpcRefusalSuite extends BoundedSuite:
       repository <- FakeRepository.empty
       devices <- FakeDeviceRegistry.empty
       challenges <- FakeChallengeSender.answering(List(Left(pushRefused)))
+      callWakeups <- FakeCallWakeupSender.working
       nonces <- SequentialNonces.start
       retry <- CountingRetry.upTo(1)
       server = GrpcNotificationServer(
@@ -41,7 +42,8 @@ class GrpcRefusalSuite extends BoundedSuite:
           FixedIds(Fixtures.notificationId)
         ),
         GetDelivery[IO](repository),
-        RegisterDevice[IO](devices, challenges, nonces, retry, FixedTime(Fixtures.at), limit)
+        RegisterDevice[IO](devices, challenges, nonces, retry, FixedTime(Fixtures.at), limit),
+        SendCallWakeup[IO](devices, callWakeups, FixedTime(Fixtures.at))
       )
       notified <- server.notify(
         wire.NotifyRequest(
