@@ -11,7 +11,8 @@ import com.kinetix.notification.domain as model
 final class GrpcNotificationServer(
   notify: Notify[IO],
   getDelivery: GetDelivery[IO],
-  registerDevice: RegisterDevice[IO]
+  registerDevice: RegisterDevice[IO],
+  sendCallWakeup: SendCallWakeup[IO]
 ) extends wire.NotificationServiceFs2Grpc[IO, model.Caller]:
   def notify(request: wire.NotifyRequest, caller: model.Caller): IO[wire.NotifyResponse] =
     Reads.notifyCommand(caller, request) match
@@ -87,6 +88,57 @@ final class GrpcNotificationServer(
         )
       )
     )
+
+  def sendCallWakeup(
+    request: wire.SendCallWakeupRequest,
+    caller: model.Caller
+  ): IO[wire.SendCallWakeupResponse] =
+    val kind = request.kind match
+      case wire.CallWakeupKind.CALL_WAKEUP_KIND_INCOMING  => Some(model.CallWakeupKind.Incoming)
+      case wire.CallWakeupKind.CALL_WAKEUP_KIND_CANCELLED => Some(model.CallWakeupKind.Cancelled)
+      case _                                              => None
+
+    model.CallWakeup.create(
+      recipientRaw = request.recipientPrincipalId,
+      kind = kind,
+      callIdRaw = request.callId,
+      conversationIdRaw = request.conversationId,
+      orderNumberRaw = request.orderNumber,
+      callerRaw = request.callerPrincipalId,
+      expiresAtMs = request.expiresAtMs
+    ) match
+      case Left(message) =>
+        IO.pure(
+          wire.SendCallWakeupResponse(
+            accepted = false,
+            error = Some(ErrorDetail(errorCode = Codes.InvalidCallWakeup, message = message))
+          )
+        )
+      case Right(wakeup) =>
+        sendCallWakeup(wakeup).flatMap:
+          case Right(delivered) =>
+            IO.pure(wire.SendCallWakeupResponse(accepted = true, deliveredDevices = delivered))
+          case Left(model.CallWakeupFailure.Expired) =>
+            IO.pure(
+              wire.SendCallWakeupResponse(
+                accepted = false,
+                error = Some(
+                  ErrorDetail(
+                    errorCode = Codes.CallWakeupExpired,
+                    message = "call wakeup already expired before dispatch"
+                  )
+                )
+              )
+            )
+          case Left(model.CallWakeupFailure.Invalid(message)) =>
+            IO.pure(
+              wire.SendCallWakeupResponse(
+                accepted = false,
+                error = Some(ErrorDetail(errorCode = Codes.InvalidCallWakeup, message = message))
+              )
+            )
+          case Left(model.CallWakeupFailure.StoreUnavailable(error)) =>
+            IO.raiseError(unavailable(error))
 
   private def refuseNotify(error: model.NotificationError): wire.NotifyResponse =
     wire.NotifyResponse(accepted = false, error = Some(detail(error)))

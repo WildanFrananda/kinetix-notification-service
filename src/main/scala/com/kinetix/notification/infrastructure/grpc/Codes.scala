@@ -30,3 +30,5 @@ private[infrastructure] object Codes:
 
   val VerificationPending: String = "DEVICE_VERIFICATION_PENDING"
   val PrincipalRequired: String = "PRINCIPAL_REQUIRED"
+  val InvalidCallWakeup: String = "INVALID_CALL_WAKEUP"
+  val CallWakeupExpired: String = "CALL_WAKEUP_EXPIRED"

@@ -13,13 +13,35 @@ set -eu
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="https://github.com/WildanFrananda/kinetix-contracts.git"
-TAG="v1.7.0"
-COMMIT="26984a992109936bbd3ce775a509eca4a028fe63"
+TAG="v1.16.0"
+COMMIT="cf8c783eabc29032adafbfeabcd58c5286e155c0"
 DEST="$HERE/.contracts"
+SPOKEN="$HERE/.contracts/spoken"
+
+copy_spoken() {
+  SRC_PROTO="$1"
+  rm -rf "$SPOKEN"
+  for path in common/v1/common.proto identity/v1/identity.proto notification/v1/notification.proto; do
+    test -f "$SRC_PROTO/$path" || {
+      echo "missing proto/$path in $SRC_PROTO"
+      rm -rf "$SPOKEN"
+      exit 1
+    }
+    mkdir -p "$SPOKEN/$(dirname "$path")"
+    cp "$SRC_PROTO/$path" "$SPOKEN/$path"
+  done
+}
+
+if [ -n "${CONTRACTS_LOCAL_DIR:-}" ]; then
+  copy_spoken "$CONTRACTS_LOCAL_DIR"
+  echo "contracts synced from local directory $CONTRACTS_LOCAL_DIR; speaking common, identity, notification"
+  exit 0
+fi
 
 if [ -d "$DEST/.git" ]; then
   got="$(git -C "$DEST" rev-parse HEAD)"
   if [ "$got" = "$COMMIT" ]; then
+    copy_spoken "$DEST/proto"
     echo "contracts already at $TAG ($COMMIT)"
     exit 0
   fi
@@ -36,34 +58,6 @@ if [ "$got" != "$COMMIT" ]; then
   exit 1
 fi
 
-test -f "$DEST/proto/notification/v1/notification.proto" || {
-  echo "$TAG has no proto/notification/v1/notification.proto"
-  rm -rf "$DEST"
-  exit 1
-}
-
-# Only what this service speaks.
-#
-# The contract repository carries ten packages. Building all of them would put wire types for
-# payment, pricing and the fleet on this service's classpath — an invitation to reach for one.
-# identity.proto imports google/protobuf/timestamp.proto since kinetix-contracts v1.1; build.sbt puts
-# scalapb-runtime in the protobuf scope, which is where protoc finds the well-known types.
-#
-# Narrowed here rather than in build.sbt: a setting that copies files is evaluated at a moment sbt
-# decides, and `sbt clean` then leaves the build pointing at a directory that no longer exists.
-# Doing it where the contract is fetched means the directory exists before sbt is ever started,
-# including in the Dockerfile, which runs this first.
-SPOKEN="$HERE/.contracts/spoken"
-rm -rf "$SPOKEN"
-
-for path in common/v1/common.proto identity/v1/identity.proto notification/v1/notification.proto; do
-  test -f "$DEST/proto/$path" || {
-    echo "$TAG has no proto/$path"
-    rm -rf "$DEST" "$SPOKEN"
-    exit 1
-  }
-  mkdir -p "$SPOKEN/$(dirname "$path")"
-  cp "$DEST/proto/$path" "$SPOKEN/$path"
-done
+copy_spoken "$DEST/proto"
 
 echo "contracts synced at $TAG ($COMMIT); speaking common, identity, notification"
