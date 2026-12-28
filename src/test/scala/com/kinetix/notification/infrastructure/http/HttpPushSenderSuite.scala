@@ -465,3 +465,39 @@ class HttpPushSenderSuite extends BoundedSuite:
       assertEquals(down.map(_._1), List("WARN"))
       assert(down.head._2.contains("503: the backend is overloaded"), down.head._2)
   }
+
+  test("a notification with routing data sends it inside FCM message.data alongside notification") {
+    val routed = Message(
+      "Pesanan sampai",
+      "Pesanan ORD-77 sudah sampai.",
+      Map(
+        "template" -> "ORDER_DELIVERED",
+        "order_id" -> "5f2b8c1e-4a7d-4e93-b6c0-1d8e2f3a4b01",
+        "order_number" -> "ORD-77"
+      )
+    )
+
+    for
+      bodies <- Ref.of[IO, List[String]](Nil)
+      client = Client.fromHttpApp(
+        HttpApp[IO](request =>
+          request.bodyText.compile.string.flatMap(b => bodies.update(_ :+ b)) *> Ok("{}")
+        )
+      )
+      sender <- pushing(client)
+      result <- sender.send(to, routed)
+      sent <- bodies.get
+    yield
+      assertEquals(result, Right(()))
+      val wireMessage = parser.parse(sent.head).toOption.get.hcursor.downField("message")
+      assertEquals(
+        wireMessage.downField("notification").get[String]("title"),
+        Right("Pesanan sampai")
+      )
+      assertEquals(wireMessage.downField("data").get[String]("template"), Right("ORDER_DELIVERED"))
+      assertEquals(
+        wireMessage.downField("data").get[String]("order_id"),
+        Right("5f2b8c1e-4a7d-4e93-b6c0-1d8e2f3a4b01")
+      )
+      assertEquals(wireMessage.downField("data").get[String]("order_number"), Right("ORD-77"))
+  }
