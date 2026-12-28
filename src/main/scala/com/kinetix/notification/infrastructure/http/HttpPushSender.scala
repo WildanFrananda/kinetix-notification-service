@@ -66,8 +66,10 @@ final class HttpPushSender(
     time.now.flatMap: at =>
       val remaining = Duration.between(at, wakeup.expiresAt).getSeconds
 
-      if remaining <= 0 then rejected(s"the call wakeup expired at ${wakeup.expiresAt} before it was sent")
-      else post(callWakeup(token, wakeup, math.min(remaining, HttpPushSender.MaxCallWakeupTtlSeconds)))
+      if remaining <= 0 then
+        rejected(s"the call wakeup expired at ${wakeup.expiresAt} before it was sent")
+      else
+        post(callWakeup(token, wakeup, math.min(remaining, HttpPushSender.MaxCallWakeupTtlSeconds)))
 
   private def post(body: Json): IO[Either[NotificationError, Unit]] =
     tokens.token
@@ -101,15 +103,21 @@ final class HttpPushSender(
     ) *> tokens.discard(credential)
 
   private def notification(token: DeviceToken, message: Message): Json =
-    Json.obj(
-      "message" -> Json.obj(
-        "token" -> token.value.asJson,
-        "notification" -> Json.obj(
-          "title" -> message.title.asJson,
-          "body" -> message.body.asJson
-        )
+    val base = List(
+      "token" -> token.value.asJson,
+      "notification" -> Json.obj(
+        "title" -> message.title.asJson,
+        "body" -> message.body.asJson
       )
     )
+    val fields =
+      if message.data.isEmpty then base
+      else
+        base :+ ("data" -> Json.fromFields(
+          message.data.toList.sortBy(_._1).map { case (key, value) => key -> value.asJson }
+        ))
+
+    Json.obj("message" -> Json.fromFields(fields))
 
   private def challenge(
     token: DeviceToken,

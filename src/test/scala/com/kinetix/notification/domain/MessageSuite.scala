@@ -113,3 +113,33 @@ class MessageSuite extends FunSuite:
       Left(NotificationError.TemplateParamMissing(Template.OrderPaid, "order_nmber"))
     )
   }
+
+  test("order notifications carry routing metadata in data while liability statements stay empty") {
+    val orderResult = Message.render(
+      catalogue,
+      Template.CourierAssigned,
+      Map(
+        "order_id" -> "5f2b8c1e-4a7d-4e93-b6c0-1d8e2f3a4b01",
+        "order_number" -> "ORD-1",
+        "awb_number" -> "KNX-9"
+      )
+    )
+    val statementResult = Message.render(
+      catalogue,
+      Template.LiabilityStatement,
+      Map("epoch" -> "184", "verify_url" -> "https://docs.example.test/verify")
+    )
+
+    assertEquals(
+      orderResult.map(_.data),
+      Right(
+        Map(
+          "template" -> "COURIER_ASSIGNED",
+          "order_id" -> "5f2b8c1e-4a7d-4e93-b6c0-1d8e2f3a4b01",
+          "order_number" -> "ORD-1",
+          "awb_number" -> "KNX-9"
+        )
+      )
+    )
+    assertEquals(statementResult.map(_.data), Right(Map.empty[String, String]))
+  }
